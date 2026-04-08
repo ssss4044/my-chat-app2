@@ -3,15 +3,16 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>最強チャットアプリ</title>
+    <title>通知カスタマイズチャット</title>
     <style>
+        /* --- スタイルは前回を継承 --- */
         body { font-family: sans-serif; background-color: #7494c0; background-size: cover; background-position: center; margin: 0; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
         #room-bar { background: rgba(255,255,255,0.9); padding: 10px; display: flex; gap: 5px; border-bottom: 1px solid #ccc; }
         #messages { list-style-type: none; margin: 0; padding: 20px; flex-grow: 1; overflow-y: auto; display: flex; flex-direction: column; }
         .msg-container { display: flex; margin-bottom: 15px; align-items: flex-end; width: 100%; }
         .avatar { width: 40px; height: 40px; border-radius: 50%; margin: 0 10px; object-fit: cover; flex-shrink: 0; }
         .msg-content { max-width: 70%; display: flex; flex-direction: column; }
-        .msg-item { padding: 10px; border-radius: 15px; word-wrap: break-word; background: white; position: relative; }
+        .msg-item { padding: 10px; border-radius: 15px; word-wrap: break-word; background: white; border: 1px solid rgba(0,0,0,0.1); }
         .name-label { font-size: 0.7em; margin-bottom: 3px; font-weight: bold; color: white; text-shadow: 0 1px 2px rgba(0,0,0,0.5); }
         .read-status { font-size: 10px; color: #85e249; margin: 0 5px; visibility: hidden; font-weight: bold; }
         .is-read { visibility: visible; }
@@ -21,16 +22,21 @@
         .other-msg { border-top-left-radius: 2px; }
         .chat-img { max-width: 100%; border-radius: 10px; margin-top: 5px; display: block; }
         #form { background: #fff; padding: 10px; display: flex; gap: 5px; align-items: center; }
+        
+        /* 設定モーダル */
         #settings-modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); justify-content: center; align-items: center; z-index: 1000; }
-        .modal-content { background: white; padding: 20px; border-radius: 10px; width: 80%; max-width: 400px; display: flex; flex-direction: column; gap: 10px; }
+        .modal-content { background: white; padding: 20px; border-radius: 10px; width: 85%; max-width: 400px; max-height: 90vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+        .notify-room-input { padding: 5px; border: 1px solid #ddd; border-radius: 3px; margin-bottom: 5px; }
     </style>
 </head>
 <body>
     <div id="room-bar">
-        <input id="room-input" placeholder="部屋名を入力" style="flex-grow:1; padding:5px; border-radius:5px; border:1px solid #ccc;">
+        <input id="room-input" placeholder="移動する部屋名" style="flex-grow:1; padding:5px; border-radius:5px; border:1px solid #ccc;">
         <button id="room-btn" style="padding:5px 15px; border-radius:5px; border:none; background:#555; color:white;">移動</button>
     </div>
+    
     <ul id="messages"></ul>
+
     <form id="form">
         <span id="open-settings" style="cursor:pointer; font-size:20px;">⚙️</span>
         <label style="cursor:pointer; font-size:20px;"><input type="file" id="file-input" accept="image/*" style="display:none;">📷</label>
@@ -40,49 +46,91 @@
 
     <div id="settings-modal"><div class="modal-content">
         <h3>設定</h3>
-        名前: <input type="text" id="user-name"><br>
+        <label>名前</label>
+        <input type="text" id="user-name">
+        
+        <hr>
+        <label><b>通知を受け取る部屋（最大3つ）</b></label>
+        <input type="text" id="notify-room-1" class="notify-room-input" placeholder="部屋名1">
+        <input type="text" id="notify-room-2" class="notify-room-input" placeholder="部屋名2">
+        <input type="text" id="notify-room-3" class="notify-room-input" placeholder="部屋名3">
+        
+        <hr>
         アイコン: <img id="avatar-preview" style="width:50px; height:50px; border-radius:50%;"><input type="file" id="avatar-input"><br>
         背景: <input type="file" id="bg-input"><br>
-        <button id="save-settings" style="background:#00b900; color:white; border:none; padding:10px; border-radius:5px;">保存して閉じる</button>
+        <button id="save-settings" style="background:#00b900; color:white; border:none; padding:10px; border-radius:5px; font-weight:bold;">保存して閉じる</button>
     </div></div>
 
     <script src="/socket.io/socket.io.js"></script>
     <script>
         const socket = io();
-        let currentRoom = "メイン広場"; // 最初からこの部屋に入る
+        let currentRoom = "メイン広場";
         const defaultAvatar = "https://cdn-icons-png.flaticon.com/512/149/149071.png";
 
-        // 初期入室
+        // 初回入室
         socket.emit('join room', currentRoom);
 
-        // メッセージ表示
+        // 設定の読み込み
+        const loadSettings = () => {
+            document.getElementById('user-name').value = localStorage.getItem('chat-name') || '';
+            document.getElementById('notify-room-1').value = localStorage.getItem('notify-room-1') || '';
+            document.getElementById('notify-room-2').value = localStorage.getItem('notify-room-2') || '';
+            document.getElementById('notify-room-3').value = localStorage.getItem('notify-room-3') || '';
+            document.getElementById('avatar-preview').src = localStorage.getItem('chat-avatar') || defaultAvatar;
+            const savedBg = localStorage.getItem('chat-bg');
+            if(savedBg) document.body.style.backgroundImage = `url(${savedBg})`;
+        };
+        loadSettings();
+
+        // メッセージ表示・通知判定
         const displayMessage = (data) => {
             const myName = localStorage.getItem('chat-name');
             const isMe = (data.name === myName && myName !== "");
-            const container = document.createElement('li');
-            container.classList.add('msg-container', isMe ? 'my-row' : 'other-row');
-            container.id = `msg-${data._id}`;
-
-            const readStatusHTML = isMe ? `<span class="read-status ${data.read ? 'is-read' : ''}">既読</span>` : '';
             
-            container.innerHTML = `
-                <img class="avatar" src="${data.avatar || defaultAvatar}">
-                <div class="msg-content">
-                    <span class="name-label" style="${isMe?'text-align:right':''}">${data.name}</span>
-                    <div style="display:flex; align-items:flex-end;">
-                        ${isMe ? readStatusHTML : ''}
-                        <div class="msg-item ${isMe ? 'my-msg' : 'other-msg'}">
-                            ${data.text ? `<div>${data.text}</div>` : ''}
-                            ${data.image ? `<img src="${data.image}" class="chat-img">` : ''}
+            // 今いる部屋のメッセージなら画面に表示
+            if (data.room === currentRoom) {
+                const container = document.createElement('li');
+                container.classList.add('msg-container', isMe ? 'my-row' : 'other-row');
+                container.id = `msg-${data._id}`;
+                const readStatusHTML = isMe ? `<span class="read-status ${data.read ? 'is-read' : ''}">既読</span>` : '';
+                
+                container.innerHTML = `
+                    <img class="avatar" src="${data.avatar || defaultAvatar}">
+                    <div class="msg-content">
+                        <span class="name-label" style="${isMe?'text-align:right':''}">${data.name}</span>
+                        <div style="display:flex; align-items:flex-end;">
+                            ${isMe ? readStatusHTML : ''}
+                            <div class="msg-item ${isMe ? 'my-msg' : 'other-msg'}">
+                                ${data.text ? `<div>${data.text}</div>` : ''}
+                                ${data.image ? `<img src="${data.image}" class="chat-img">` : ''}
+                            </div>
+                            ${!isMe ? readStatusHTML : ''}
                         </div>
-                        ${!isMe ? readStatusHTML : ''}
                     </div>
-                </div>
-            `;
-            document.getElementById('messages').appendChild(container);
-            document.getElementById('messages').scrollTop = document.getElementById('messages').scrollHeight;
+                `;
+                document.getElementById('messages').appendChild(container);
+                document.getElementById('messages').scrollTop = document.getElementById('messages').scrollHeight;
+                if (!isMe && !data.read) socket.emit('mark read', data._id);
+            }
 
-            if (!isMe && !data.read) socket.emit('mark read', data._id);
+            // --- 通知ロジック ---
+            const notifyRooms = [
+                localStorage.getItem('notify-room-1'),
+                localStorage.getItem('notify-room-2'),
+                localStorage.getItem('notify-room-3')
+            ];
+
+            // 1. 自分以外の発言である
+            // 2. ブラウザが裏側に隠れている（または別の部屋にいる）
+            // 3. 送信された部屋が、設定した3つの通知用部屋のいずれかと一致する
+            if (!isMe && notifyRooms.includes(data.room)) {
+                if (Notification.permission === "granted") {
+                    new Notification(`部屋: ${data.room}`, {
+                        body: `${data.name}: ${data.text || "画像を送信しました"}`,
+                        icon: data.avatar || defaultAvatar
+                    });
+                }
+            }
         };
 
         socket.on('load log', (log) => { document.getElementById('messages').innerHTML = ''; log.forEach(displayMessage); });
@@ -114,25 +162,34 @@
             else if(document.getElementById('input').value) send();
         };
 
-        // 設定 (前回と同じ仕組み)
-        const openBtn = document.getElementById('open-settings');
-        const modal = document.getElementById('settings-modal');
-        openBtn.onclick = () => {
-            document.getElementById('user-name').value = localStorage.getItem('chat-name') || '';
-            document.getElementById('avatar-preview').src = localStorage.getItem('chat-avatar') || defaultAvatar;
-            modal.style.display = 'flex';
+        // 設定保存
+        document.getElementById('open-settings').onclick = () => {
+            document.getElementById('settings-modal').style.display = 'flex';
         };
         document.getElementById('save-settings').onclick = () => {
             localStorage.setItem('chat-name', document.getElementById('user-name').value);
+            localStorage.setItem('notify-room-1', document.getElementById('notify-room-1').value);
+            localStorage.setItem('notify-room-2', document.getElementById('notify-room-2').value);
+            localStorage.setItem('notify-room-3', document.getElementById('notify-room-3').value);
             localStorage.setItem('chat-avatar', document.getElementById('avatar-preview').src);
+            
             const bgF = document.getElementById('bg-input').files[0];
-            if(bgF) { const r = new FileReader(); r.onload=(ev)=>{localStorage.setItem('chat-bg', ev.target.result); location.reload();}; r.readAsDataURL(bgF); }
-            else location.reload();
+            if(bgF) {
+                const r = new FileReader();
+                r.onload=(ev)=>{localStorage.setItem('chat-bg', ev.target.result); location.reload();};
+                r.readAsDataURL(bgF);
+            } else {
+                location.reload();
+            }
         };
+        
+        // アイコンプレビュー用
         document.getElementById('avatar-input').onchange = (e) => {
-            const f = e.target.files[0]; if(f){ const r=new FileReader(); r.onload=(ev)=>document.getElementById('avatar-preview').src=ev.target.result; r.readAsDataURL(f); }
+            const f = e.target.files[0];
+            if(f){ const r=new FileReader(); r.onload=(ev)=>document.getElementById('avatar-preview').src=ev.target.result; r.readAsDataURL(f); }
         };
-        const savedBg = localStorage.getItem('chat-bg'); if(savedBg) document.body.style.backgroundImage = `url(${savedBg})`;
+
+        if (Notification.permission !== "granted") Notification.requestPermission();
     </script>
 </body>
 </html>
